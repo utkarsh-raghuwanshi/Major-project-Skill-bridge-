@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Browse Applicants | SkillBridge</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+    <header class="navbar">
+        <div class="container nav-inner">
+            <a class="brand" href="{{ url_for('applicants') }}">SkillBridge</a>
+            <nav>
+                <a href="{{ url_for('applicants') }}">Applicants</a>
+                <a href="{{ url_for('profile') }}">Company Profile</a>
+                <a class="btn btn-small" href="{{ url_for('logout') }}">Log out</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="page">
+        <div class="container">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+                {% endif %}
+            {% endwith %}
+
+            <section class="section-head">
+                <span class="tag">Production House Workspace</span>
+                <h1>Discover Applicants</h1>
+                <p>Browse registered applicants, review their public profile and skills, and record a request when you are interested in connecting.</p>
+            </section>
+
+            {% if applicants %}
+                <div class="card-grid six">
+                    {% for applicant in applicants %}
+                        <article class="card">
+                            <span class="mini-tag">{{ applicant.field_name or 'Career field not selected' }}</span>
+                            <h2>{{ applicant.username }}</h2>
+                            <p class="muted">Experience: {{ applicant.experience or 'Not specified' }}</p>
+                            {% if applicant.bio %}<p>{{ applicant.bio|truncate(150) }}</p>{% else %}<p class="muted">No introduction added yet.</p>{% endif %}
+                            {% if applicant.field_name and applicant.field_name|lower == 'acting' and (applicant.height_cm or applicant.body_weight_kg) %}
+                                <p class="muted">
+                                    {% if applicant.height_cm %}Height: {{ applicant.height_cm }} cm{% endif %}
+                                    {% if applicant.height_cm and applicant.body_weight_kg %} · {% endif %}
+                                    {% if applicant.body_weight_kg %}Weight: {{ applicant.body_weight_kg }} kg{% endif %}
+                                </p>
+                            {% endif %}
+                            {% if applicant.portfolio_link %}
+                                <p><a class="text-link" href="{{ applicant.portfolio_link }}" target="_blank" rel="noopener noreferrer">View portfolio ↗</a></p>
+                            {% endif %}
+                            <div class="actions">
+                                <a class="btn btn-small" href="{{ url_for('applicant_detail', applicant_id=applicant.user_id) }}">View Profile</a>
+                            </div>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="card center">
+                    <h2>No applicants registered yet</h2>
+                    <p class="muted">Applicant profiles will appear here when users register on SkillBridge.</p>
+                </div>
+            {% endif %}
+        </div>
+    </main>
+
+    <footer class="footer"><div class="container">SkillBridge • Applicant discovery for Production Houses</div></footer>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ profile.username }} | Applicant Profile | SkillBridge</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+    <header class="navbar">
+        <div class="container nav-inner">
+            <a class="brand" href="{{ url_for('applicants') }}">SkillBridge</a>
+            <nav>
+                <a href="{{ url_for('applicants') }}">Applicants</a>
+                <a href="{{ url_for('profile') }}">Company Profile</a>
+                <a class="btn btn-small" href="{{ url_for('logout') }}">Log out</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="page">
+        <div class="container">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}
+                {% endif %}
+            {% endwith %}
+
+            <div class="profile-header">
+                <div>
+                    <span class="tag">Applicant Profile</span>
+                    <h1>{{ profile.username }}</h1>
+                    <p class="muted">{{ profile.field_name or 'Career field not selected' }} · {{ profile.experience or 'Experience not specified' }}</p>
+                </div>
+                <a class="btn btn-outline" href="{{ url_for('applicants') }}">← Back to Applicants</a>
+            </div>
+
+            <div class="two-col" style="align-items: start;">
+                <section class="card">
+                    <h2>About the Applicant</h2>
+                    <p>{{ profile.bio or 'This applicant has not added an introduction yet.' }}</p>
+                    {% if profile.portfolio_link %}
+                        <p><strong>Portfolio:</strong> <a class="text-link" href="{{ profile.portfolio_link }}" target="_blank" rel="noopener noreferrer">Open portfolio ↗</a></p>
+                    {% endif %}
+                    {% if profile.field_name and profile.field_name|lower == 'acting' %}
+                        <h3>Actor Details</h3>
+                        <p><strong>Height:</strong> {{ profile.height_cm or 'Not provided' }}{% if profile.height_cm %} cm{% endif %}</p>
+                        <p><strong>Weight:</strong> {{ profile.body_weight_kg or 'Not provided' }}{% if profile.body_weight_kg %} kg{% endif %}</p>
+                    {% endif %}
+                </section>
+
+                <section class="card">
+                    <h2>Applicant Skills</h2>
+                    {% if skills %}
+                        <div class="chips">
+                            {% for skill in skills %}
+                                <span>{{ skill.Skill_Name }} · {{ skill.skill_level or 'Added' }}</span>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <p class="muted">No skills have been added yet.</p>
+                    {% endif %}
+                    <h2 style="margin-top: 24px;">SkillBridge Badges</h2>
+                    {% if badges %}
+                        <div class="badge-list">
+                            {% for badge in badges %}
+                                <div class="badge">{{ badge.badge_name }}</div>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <p class="muted">No badges earned yet.</p>
+                    {% endif %}
+                </section>
+            </div>
+
+            <section class="card" style="margin-top: 24px;">
+                <h2>Connect with this Applicant</h2>
+                {% if already_requested %}
+                    <div class="notice">Your Production House has already recorded interest in this applicant.</div>
+                    <button class="btn" type="button" disabled>Request Already Sent</button>
+                {% else %}
+                    <p class="muted">Send a request to record your Production House's interest in this applicant.</p>
+                    <form action="{{ url_for('send_applicant_request', applicant_id=profile.user_id) }}" method="POST">
+                        <button class="btn" type="submit">Send Request</button>
+                    </form>
+                {% endif %}
+                <p class="muted" style="margin-top: 12px;">The current project records requests in the Production House shortlist. It does not yet send an email or in-app notification.</p>
+            </section>
+        </div>
+    </main>
+
+    <footer class="footer"><div class="container">SkillBridge • Applicant profile</div></footer>
+</body>
+</html>

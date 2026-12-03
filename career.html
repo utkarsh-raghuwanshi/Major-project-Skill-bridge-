@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Career Guidance | SkillBridge</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+    <header class="navbar">
+        <div class="container nav-inner">
+            <a class="brand" href="{{ url_for('home') }}">SkillBridge</a>
+            <nav>
+                {% if session.get('user_id') %}
+                    <a href="{{ url_for('dashboard') }}">Dashboard</a>
+                    <a href="{{ url_for('roadmap') }}">My Roadmap</a>
+                    <a href="{{ url_for('opportunities') }}">Opportunities</a>
+                    <a href="{{ url_for('profile') }}">Profile</a>
+                    <a class="btn btn-small" href="{{ url_for('logout') }}">Log out</a>
+                {% else %}
+                    <a href="{{ url_for('login') }}">Login</a>
+                    <a class="btn btn-small" href="{{ url_for('register') }}">Register</a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="page">
+        <div class="container">
+            <section class="section-head">
+                <span class="tag">Personalized Growth</span>
+                <h1>Your Career Roadmap</h1>
+                {% if profile and profile.field_name %}
+                    <p>Your selected field is <strong>{{ profile.field_name }}</strong>. SkillBridge keeps your roadmap focused on this field.</p>
+                {% elif session.get('user_id') %}
+                    <p>Your career field has not been selected yet. Update your profile to set your learning path.</p>
+                {% else %}
+                    <p>Build your profile, choose your career field and follow a clear sequence of skills to prepare for opportunities.</p>
+                {% endif %}
+            </section>
+
+            {% if profile and profile.field_name %}
+                <section class="card center">
+                    <span class="mini-tag">Your selected field</span>
+                    <h2>{{ profile.field_name }}</h2>
+                    <p class="muted">Your personal roadmap is based on the field saved in your SkillBridge profile. Other applicants' roadmaps are not shown here.</p>
+                    <div class="actions" style="justify-content: center;">
+                        <a class="btn" href="{{ url_for('roadmap') }}">Open My Roadmap →</a>
+                        <a class="btn btn-outline" href="{{ url_for('profile') }}">Edit My Profile</a>
+                    </div>
+                </section>
+            {% elif session.get('user_id') %}
+                <section class="card center">
+                    <h2>Select your career field</h2>
+                    <p class="muted">Open your profile and select the field you want to prepare for.</p>
+                    <a class="btn" href="{{ url_for('profile') }}">Go to My Profile</a>
+                </section>
+            {% else %}
+                <section class="two-col" style="align-items: center;">
+                    <div>
+                        <h2>From skill gaps to work readiness</h2>
+                        <p>SkillBridge helps applicants identify the skills for their chosen field, track completed skills and earn badges linked to those skills.</p>
+                        <div class="actions">
+                            <a class="btn" href="{{ url_for('register') }}">Create Applicant Profile</a>
+                            <a class="btn btn-outline" href="{{ url_for('login') }}">Login</a>
+                        </div>
+                    </div>
+                    <div class="quote-card">
+                        <strong>Your personal learning journey</strong>
+                        <div class="step"><span>1</span><p>Create your profile and select a career field.</p></div>
+                        <div class="step"><span>2</span><p>Review the skills in your own roadmap.</p></div>
+                        <div class="step"><span>3</span><p>Complete skills and earn linked badges.</p></div>
+                        <div class="step"><span>4</span><p>Explore opportunities related to your field.</p></div>
+                    </div>
+                </section>
+            {% endif %}
+        </div>
+    </main>
+
+    <footer class="footer"><div class="container">SkillBridge • Career guidance for Applicants</div></footer>
+</body>
+</html>

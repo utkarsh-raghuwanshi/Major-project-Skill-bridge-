@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register | SkillBridge</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+
+<body>
+
+    <!-- Navigation bar for moving between website pages. -->
+    <header class="navbar">
+        <div class="container nav-inner">
+            <a class="brand" href="/">SkillBridge</a>
+            <nav>
+                <a href="/login">Login</a>
+                <a href="/">Home</a>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Main registration section. -->
+    <main class="page">
+        <div class="container narrow">
+
+            <div class="section-head">
+                <span class="tag">Join SkillBridge</span>
+                <h1>Create your profile</h1>
+                <p>
+                    Tell us about yourself so your roadmap and opportunities
+                    can be personalized.
+                </p>
+            </div>
+
+            <!-- Send registration details to the Python backend. -->
+            <form action="/register" method="POST" class="form-card">
+
+                <label for="username">Full Name</label>
+                <input type="text" id="username" name="username" autocomplete="name" required>
+
+                <label for="email">Email</label>
+                <input type="email" id="email" name="email" autocomplete="email" required>
+
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" autocomplete="new-password" required>
+
+                <label for="confirm_password">Confirm Password</label>
+                <input type="password" id="confirm_password" name="confirm_password" autocomplete="new-password" required>
+
+                <label for="user_type">Account Type</label>
+                <select name="user_type" id="user_type" required>
+                    <!-- These values match the account types expected by the Flask backend. -->
+                    <option value="Student" selected>Applicant</option>
+                    <option value="Company">Production House</option>
+                </select>
+
+                <label for="field_id">Career Field</label>
+                <select name="field_id" id="field_id" required>
+                    <option value="" selected disabled>Select your career field</option>
+                    {% for field in fields %}
+                        <option value="{{ field.field_id }}">{{ field.field_name }}</option>
+                    {% endfor %}
+                </select>
+
+                <!-- These extra measurements are shown only to Applicants selecting Acting. -->
+                <div id="actorFields" hidden>
+                    <h3>Actor Details</h3>
+
+                    <label for="height_cm">Height (cm)</label>
+                    <input type="number" id="height_cm" name="height_cm"
+                           min="1" max="300" step="0.1" inputmode="decimal">
+
+                    <label for="body_weight_kg">Weight (kg)</label>
+                    <input type="number" id="body_weight_kg" name="body_weight_kg"
+                           min="1" max="500" step="0.1" inputmode="decimal">
+                </div>
+
+                <label for="bio">Bio (100–200 words)</label>
+                <textarea id="bio" name="bio" rows="4"></textarea>
+
+                <!-- Interests are not currently part of the registration form. -->
+
+                <label for="experience">Experience</label>
+                <select name="experience" id="experience" required>
+                    <option value="Less than 3 years">Less than 3 years</option>
+                    <option value="3-5 years">3-5 years</option>
+                    <option value="5-10 years">5-10 years</option>
+                    <option value="More than 10 years">More than 10 years</option>
+                </select>
+
+                <label for="portfolio_link">Portfolio Link (Pinterest, Instagram, YouTube, etc.)</label>
+                <input type="url" id="portfolio_link" name="portfolio_link"
+                       placeholder="Paste your portfolio or social media link">
+
+                <!-- Production House fields appear only when Company is selected. -->
+                <div id="companyFields" hidden>
+                    <h3>Production House Details</h3>
+
+                    <label for="org_name">Production House Name</label>
+                    <input type="text" id="org_name" name="org_name">
+
+                    <label for="location">Location</label>
+                    <input type="text" id="location" name="location">
+
+                    <label for="website">Website</label>
+                    <input type="url" id="website" name="website">
+
+                    <label for="description">Description</label>
+                    <textarea id="description" name="description" rows="4"></textarea>
+                </div>
+
+                <button type="submit" class="btn">Create Account</button>
+            </form>
+
+        </div>
+    </main>
+
+    <!-- Footer of the registration page. -->
+    <footer class="footer">
+        <div class="container">
+            SkillBridge • Register
+        </div>
+    </footer>
+
+    <script>
+        // Show the height and weight fields only for an Applicant in the Acting field.
+        const accountTypeSelect = document.getElementById("user_type");
+        const careerFieldSelect = document.getElementById("field_id");
+        const actorFields = document.getElementById("actorFields");
+        const heightInput = document.getElementById("height_cm");
+        const weightInput = document.getElementById("body_weight_kg");
+
+        // Show production-house details only when Production House is selected.
+        const companyFields = document.getElementById("companyFields");
+        const organizationNameInput = document.getElementById("org_name");
+
+        function updateRegistrationFields() {
+            const isApplicant = accountTypeSelect.value === "Student";
+            const selectedCareer = careerFieldSelect.options[careerFieldSelect.selectedIndex];
+            const selectedCareerName = selectedCareer
+                ? selectedCareer.textContent.trim().toLowerCase()
+                : "";
+            const isActor = isApplicant && selectedCareerName === "acting";
+            const isCompany = accountTypeSelect.value === "Company";
+
+            // Hide and disable actor measurements for every field except Acting applicants.
+            actorFields.hidden = !isActor;
+            heightInput.disabled = !isActor;
+            weightInput.disabled = !isActor;
+            heightInput.required = isActor;
+            weightInput.required = isActor;
+
+            // Keep company-only fields out of Applicant registration submissions.
+            companyFields.hidden = !isCompany;
+            organizationNameInput.disabled = !isCompany;
+            organizationNameInput.required = isCompany;
+        }
+
+        // Refresh the visible fields whenever the account type or career field changes.
+        accountTypeSelect.addEventListener("change", updateRegistrationFields);
+        careerFieldSelect.addEventListener("change", updateRegistrationFields);
+        updateRegistrationFields();
+    </script>
+
+</body>
+</html>

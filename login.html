@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Login | SkillBridge</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+
+<body>
+
+    <header class="navbar">
+        <div class="container nav-inner">
+
+            <a class="brand" href="/">
+                SkillBridge
+            </a>
+
+            <nav>
+                <a href="/">Home</a>
+                <a href="/register">Register</a>
+            </nav>
+
+        </div>
+    </header>
+
+
+    <main class="page">
+        <div class="container narrow">
+
+            <div class="section-head">
+
+                <span class="tag">
+                    Welcome Back
+                </span>
+
+                <h1>
+                    Login to SkillBridge
+                </h1>
+
+                <p>
+                    Access your profile, roadmap, badges and opportunities.
+                </p>
+
+            </div>
+
+
+            <form action="/login" method="POST">
+
+    <label>Email</label>
+    <input type="email" name="email" required>
+
+    <label>Password</label>
+    <input type="password" name="password" required>
+
+    <button type="submit">Login</button>
+
+</form>
+
+        </div>
+    </main>
+
+
+    <footer class="footer">
+
+        <div class="container">
+            SkillBridge • Login
+        </div>
+
+    </footer>
+
+</body>
+
+</html>
