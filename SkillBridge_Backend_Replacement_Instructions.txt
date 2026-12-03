@@ -1,0 +1,24 @@
+SkillBridge Backend Replacement
+
+1. Make a backup copy of your current Backend.py (for example, Backend_backup.py).
+2. Download the corrected Backend.py and replace the existing Backend.py in your Code Part folder.
+3. Keep the current folder structure:
+   Code Part/
+     Backend.py
+     templates/   (all HTML files)
+     static/      (styles.css)
+     .venv/
+4. In VS Code PowerShell, set the MySQL password for this terminal:
+   $env:SKILLBRIDGE_DB_PASSWORD="YOUR_MYSQL_ROOT_PASSWORD"
+   Use your actual local MySQL password. Do not post it in chat.
+5. Start the app:
+   .\.venv\Scripts\python.exe Backend.py
+6. Open:
+   http://127.0.0.1:5000/
+   http://127.0.0.1:5000/register
+
+Notes:
+- The file was checked for Python syntax, but cannot be tested against your local MySQL server from here.
+- Registration requires the form to submit username, email, password, user_type, and field_ID (or a recognised field name). The Fields dropdown should be populated with the `fields` variable supplied by Flask.
+- Passwords are stored as hashes, not plain text.
+- Keep the terminal open while using the local site.

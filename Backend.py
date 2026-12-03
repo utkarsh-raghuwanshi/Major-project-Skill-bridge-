@@ -1,55 +1,70 @@
-"""SkillBridge backend: Flask + MySQL implementation for applicants and production houses.
+"""SkillBridge backend using Flask and the existing MySQL database.
 
-Keep this file in the project root beside templates/ and static/.
-Before running, execute actor_profile_migration.sql once in MySQL Workbench.
-Set SKILLBRIDGE_DB_PASSWORD in the VS Code PowerShell terminal.
+Keep this file beside the templates/ and static/ folders.
+Set SKILLBRIDGE_DB_PASSWORD in the terminal before running the website.
 """
 
 import os
 from pathlib import Path
 
 import mysql.connector
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
-# -----------------------------------------------------------------------------
-# Flask configuration
-# -----------------------------------------------------------------------------
-
+# Find the project folders so Flask can load HTML and CSS from the right places.
 PROJECT_FOLDER = Path(__file__).resolve().parent
+TEMPLATE_FOLDER = PROJECT_FOLDER / "templates"
+STATIC_FOLDER = PROJECT_FOLDER / "static"
+
+# Create ONE Flask application using the project's templates/ and static/ folders.
 app = Flask(
     __name__,
-    template_folder=str(PROJECT_FOLDER / "templates"),
-    static_folder=str(PROJECT_FOLDER / "static"),
+    template_folder=str(TEMPLATE_FOLDER),
+    static_folder=str(STATIC_FOLDER),
 )
+
+# This secret key protects session cookies during local development.
 app.secret_key = os.environ.get(
-    "SKILLBRIDGE_SECRET_KEY", "skillbridge-development-key-change-this"
+    "SKILLBRIDGE_SECRET_KEY", "change-this-local-development-key"
 )
 
 
-# -----------------------------------------------------------------------------
-# Database helpers
-# -----------------------------------------------------------------------------
+class DatabasePasswordMissing(Exception):
+    """Raised when the MySQL password has not been set in the terminal."""
+
+
+# Read the database settings from environment variables, without saving passwords here.
+DB_CONFIG = {
+    "host": os.environ.get("SKILLBRIDGE_DB_HOST", "127.0.0.1"),
+    "port": int(os.environ.get("SKILLBRIDGE_DB_PORT", "3306")),
+    "user": os.environ.get("SKILLBRIDGE_DB_USER", "root"),
+    "password": os.environ.get("SKILLBRIDGE_DB_PASSWORD", ""),
+    "database": os.environ.get("SKILLBRIDGE_DB_NAME", "skillbridge"),
+}
+
 
 def get_db_connection():
-    """Open the existing SkillBridge MySQL database."""
-    password = os.environ.get("SKILLBRIDGE_DB_PASSWORD")
-    if password is None:
-        raise RuntimeError(
-            "Please set SKILLBRIDGE_DB_PASSWORD in the VS Code PowerShell terminal."
+    # Connect to the SkillBridge database and give a clear message if the password is missing.
+    if not DB_CONFIG["password"]:
+        raise DatabasePasswordMissing(
+            "Set SKILLBRIDGE_DB_PASSWORD in the VS Code terminal before using database features."
         )
-
-    return mysql.connector.connect(
-        host=os.environ.get("SKILLBRIDGE_DB_HOST", "localhost"),
-        port=int(os.environ.get("SKILLBRIDGE_DB_PORT", "3306")),
-        user=os.environ.get("SKILLBRIDGE_DB_USER", "root"),
-        password=password,
-        database=os.environ.get("SKILLBRIDGE_DB_NAME", "SkillBridge"),
-    )
+    return mysql.connector.connect(**DB_CONFIG)
 
 
 def fetch_all(sql, values=()):
+    # Run a SELECT query and return every row as a dictionary.
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
     try:
@@ -61,287 +76,170 @@ def fetch_all(sql, values=()):
 
 
 def fetch_one(sql, values=()):
+    # Run a SELECT query and return the first row, or None if no row is found.
     rows = fetch_all(sql, values)
     return rows[0] if rows else None
 
 
+def run_change(sql, values=()):
+    # Save an INSERT, UPDATE, or DELETE query and roll back if anything fails.
+    connection = get_db_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(sql, values)
+        connection.commit()
+        return cursor.lastrowid
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
+
+
 def form_value(*names, default=""):
-    """Read a form value using the first populated name in the supplied list."""
+    # Accept common alternative field names so HTML forms can send their values easily.
     for name in names:
         value = request.form.get(name)
-        if value is not None and str(value).strip() != "":
-            return str(value).strip()
+        if value is not None and value.strip() != "":
+            return value.strip()
     return default
 
 
+def find_field_id(value):
+    # Find a career field by its numeric ID or its field name.
+    if not value:
+        return None
+    value = str(value).strip()
+    if value.isdigit():
+        row = fetch_one(
+            "SELECT field_ID FROM Fields WHERE field_ID = %s", (int(value),)
+        )
+    else:
+        row = fetch_one(
+            "SELECT field_ID FROM Fields WHERE LOWER(field_name) = LOWER(%s)",
+            (value,),
+        )
+    return row["field_ID"] if row else None
+
+
 def normalise_user_type(value):
-    """Map the registration page labels to the values stored in User.user_type."""
-    text = (value or "").strip().lower()
-    if text in {"company", "production house", "production_house", "organisation", "organization"}:
+    # Save account types using simple values that match the platform's user groups.
+    value = (value or "").lower()
+    if any(word in value for word in ("company", "production", "recruit", "organisation", "organization")):
         return "Company"
-    if text in {"student", "applicant", "talent", "individual"}:
+    if "student" in value:
         return "Student"
-    return None
-
-
-def user_is_company():
-    return session.get("user_type") == "Company"
-
-
-def require_login():
-    if not session.get("user_id"):
-        flash("Please log in first.", "error")
-        return redirect(url_for("login"))
-    return None
-
-
-def require_applicant():
-    """Applicants are stored as Student; Company accounts must not use applicant pages."""
-    login_redirect = require_login()
-    if login_redirect:
-        return login_redirect
-    if user_is_company():
-        flash("Roadmaps and applicant skills are available only to Applicants.", "error")
-        return redirect(url_for("applicants"))
-    return None
-
-
-def require_company():
-    login_redirect = require_login()
-    if login_redirect:
-        return login_redirect
-    if not user_is_company():
-        flash("This section is available only to Production Houses.", "error")
-        return redirect(url_for("dashboard"))
-    return None
-
-
-def get_fields():
-    return fetch_all("SELECT field_id, field_name FROM Fields ORDER BY field_name")
+    return "Talent"
 
 
 def get_profile(user_id):
-    """Load a user profile, field name, measurements, and company details when applicable."""
-    profile = fetch_one(
-        """SELECT U.user_id, U.username, U.email, U.user_type,
-                  P.field_id, F.field_name, P.bio, P.interests,
-                  P.experience, P.portfolio_link,
-                  P.height_cm, P.body_weight_kg
-           FROM `User` U
-           LEFT JOIN Profile P ON P.user_id = U.user_id
-           LEFT JOIN Fields F ON F.field_id = P.field_id
-           WHERE U.user_id = %s""",
+    # Load the user's profile and the name of their selected career field.
+    return fetch_one(
+        """SELECT p.Profile_ID, p.User_ID, p.field_ID, p.Bio, p.Experience,
+                  p.Portfolio_link, f.field_name
+           FROM Profile p
+           JOIN Fields f ON f.field_ID = p.field_ID
+           WHERE p.User_ID = %s""",
         (user_id,),
     )
 
-    if not profile:
-        return None
 
-    # Preserve capitalised aliases used by the existing dashboard template.
-    profile["Bio"] = profile.get("bio")
-    profile["Experience"] = profile.get("experience")
-    profile["Portfolio_link"] = profile.get("portfolio_link")
-
-    if profile["user_type"] == "Company":
-        profile["organization"] = fetch_one(
-            """SELECT org_id, org_name, location, website, description
-               FROM Organization WHERE user_id = %s""",
-            (user_id,),
+def get_roadmap_steps(field_id, user_id=None):
+    # Load a field's ordered roadmap and mark each skill as completed or missing for this user.
+    if user_id:
+        return fetch_all(
+            """SELECT r.roadmap_ID, r.field_ID, r.skill_ID, r.step_no,
+                      r.description, s.Skill_Name,
+                      CASE WHEN us.Skill_ID IS NULL THEN 'Missing'
+                           ELSE 'Completed' END AS Skill_Status
+               FROM Roadmaps r
+               JOIN Skills s ON s.Skill_ID = r.skill_ID
+               LEFT JOIN User_Skills us
+                 ON us.Skill_ID = r.skill_ID AND us.User_ID = %s
+               WHERE r.field_ID = %s
+               ORDER BY r.step_no""",
+            (user_id, field_id),
         )
-    else:
-        profile["organization"] = None
-
-    return profile
-
-
-def get_user_skills(user_id):
     return fetch_all(
-        """SELECT S.skill_id, S.skill_name AS Skill_Name,
-                  S.skill_name, US.skill_level
-           FROM User_Skills US
-           JOIN Skills S ON S.skill_id = US.skill_id
-           WHERE US.user_id = %s
-           ORDER BY S.skill_name""",
-        (user_id,),
+        """SELECT r.roadmap_ID, r.field_ID, r.skill_ID, r.step_no,
+                  r.description, s.Skill_Name,
+                  'Not assessed' AS Skill_Status
+           FROM Roadmaps r
+           JOIN Skills s ON s.Skill_ID = r.skill_ID
+           WHERE r.field_ID = %s
+           ORDER BY r.step_no""",
+        (field_id,),
     )
 
 
-def get_user_badges(user_id):
-    """Return badges earned by a user, matching the actual Badges table key."""
-    return fetch_all(
-        """SELECT B.badges_ID AS badge_id, B.badge_name, B.description, UB.earned_at
-           FROM User_Badge UB
-           JOIN Badges B ON B.badges_ID = UB.badge_ID
-           WHERE UB.user_ID = %s
-           ORDER BY UB.earned_at DESC, B.badge_name""",
-        (user_id,),
-    )
-
-def get_roadmap_steps(user_id, field_id):
-    """Return roadmap steps with the current user's completion status."""
-    return fetch_all(
-        """SELECT R.roadmap_id, R.step_no, R.description,
-                  S.skill_id, S.skill_name AS Skill_Name, S.skill_name,
-                  COALESCE(US.skill_level, 'Not Started') AS skill_level,
-                  CASE
-                    WHEN LOWER(COALESCE(US.skill_level, ''))
-                         IN ('completed', 'complete', 'done') THEN 'Completed'
-                    WHEN US.user_id IS NOT NULL THEN 'In Progress'
-                    ELSE 'Pending'
-                  END AS Skill_Status
-           FROM Roadmaps R
-           JOIN Skills S ON S.skill_id = R.skill_id
-           LEFT JOIN User_Skills US
-             ON US.skill_id = S.skill_id AND US.user_id = %s
-           WHERE R.field_id = %s
-           ORDER BY R.step_no""",
-        (user_id, field_id),
-    )
+def get_fields():
+    # Keep the career-field dropdown consistent with the Fields table in MySQL.
+    return fetch_all("SELECT field_ID, field_name FROM Fields ORDER BY field_name")
 
 
-def get_available_skills(user_id, field_id):
-    """Return field-specific skills not already present in the user's skill list."""
-    return fetch_all(
-        """SELECT S.skill_id, S.skill_name
-           FROM Skills S
-           LEFT JOIN User_Skills US
-             ON US.skill_id = S.skill_id AND US.user_id = %s
-           WHERE S.field_id = %s AND US.user_skill_id IS NULL
-           ORDER BY S.skill_name""",
-        (user_id, field_id),
-    )
+# Serve the CSS file for older HTML pages that still use href="styles.css".
+@app.get("/styles.css")
+@app.get("/style.css")
+def styles_file():
+    return send_from_directory(STATIC_FOLDER, "styles.css")
 
 
-def award_badges_for_skill(cursor, user_id, skill_id):
-    """Award every badge linked to a completed skill without duplicates.
-
-    The live MySQL table uses Badges.badges_ID (plural), while
-    User_Badge.badge_ID is singular. Keep those names distinct here.
-    """
-    cursor.execute(
-        """INSERT IGNORE INTO User_Badge (user_ID, badge_ID)
-           SELECT %s, badges_ID FROM Badges WHERE skill_ID = %s""",
-        (user_id, skill_id),
-    )
-
-def get_company_org_id(user_id):
-    row = fetch_one(
-        "SELECT org_id FROM Organization WHERE user_id = %s", (user_id,)
-    )
-    return row["org_id"] if row else None
-
-
-def validate_measurement(raw_value, label, maximum):
-    """Convert an optional measurement to a positive decimal value."""
-    if raw_value is None or str(raw_value).strip() == "":
-        return None
-    try:
-        value = float(raw_value)
-    except (TypeError, ValueError):
-        raise ValueError(f"Please enter a valid {label}.")
-    if value <= 0 or value > maximum:
-        raise ValueError(f"Please enter a valid {label}.")
-    return value
-
-
-# -----------------------------------------------------------------------------
-# Home and career overview
-# -----------------------------------------------------------------------------
-
+# Open the homepage, including links that still use index.html.
 @app.get("/")
+@app.get("/index.html")
 def home():
     return render_template("index.html")
 
 
-@app.get("/career")
-@app.get("/career.html")
-def career():
-    # A Production House should not see the roadmap/career section.
-    if user_is_company():
-        return redirect(url_for("applicants"))
-    if session.get("user_id"):
-        guard = require_applicant()
-        if guard:
-            return guard
-    return render_template("career.html")
-
-
-# -----------------------------------------------------------------------------
-# Registration
-# -----------------------------------------------------------------------------
-
+# Register the user and create their profile as one database transaction.
 @app.route("/register", methods=["GET", "POST"])
+@app.route("/register.html", methods=["GET", "POST"])
 def register():
-    if request.method == "GET":
-        return render_template("register.html", fields=get_fields())
+    fields = get_fields()
 
+    # Show the registration form when the user opens the page.
+    if request.method == "GET":
+        return render_template("register.html", fields=fields)
+
+    # Read the values submitted by the registration form.
     username = form_value("username", "full_name", "fullname", "name")
     email = form_value("email", "email_address").lower()
-    password = request.form.get("password", "")
-    confirm_password = request.form.get("confirm_password", "")
+    password = form_value("password", "user_password", "pass")
+    confirm_password = form_value("confirm_password", "confirmPassword", default="")
     user_type = normalise_user_type(
-        form_value("user_type", "account_type", "profile_type", default="Student")
+        form_value("user_type", "profile_type", "account_type", default="Talent")
     )
+    field_value = form_value(
+        "field_ID", "field_id", "field", "field_name", "interest"
+    )
+    bio = form_value("bio", "about", default="")
+    experience = form_value("experience", "experience_level", default="Beginner")
+    portfolio = form_value("portfolio_link", "portfolio", "portfolio_url", default="")
 
-    if not user_type:
-        flash("Please select Applicant or Production House.", "error")
-        return render_template("register.html", fields=get_fields()), 400
-
-    field_value = form_value("field_id", "field_ID")
-    bio = form_value("bio")
-    experience = form_value("experience", default="Less than 3 years")
-    portfolio = form_value("portfolio_link", "portfolio", "portfolio_url")
-    org_name = form_value("org_name", "organization_name")
-    location = form_value("location")
-    website = form_value("website")
-    description = form_value("description")
-
+    # Check required details and password rules before saving anything.
     if not username or not email or not password:
-        flash("Please fill in your name, email, and password.", "error")
-        return render_template("register.html", fields=get_fields()), 400
-    if confirm_password != password:
-        flash("Passwords do not match.", "error")
-        return render_template("register.html", fields=get_fields()), 400
+        flash("Please enter your name, email, and password.", "error")
+        return render_template("register.html", fields=fields), 400
+
+    if confirm_password and confirm_password != password:
+        flash("The passwords do not match.", "error")
+        return render_template("register.html", fields=fields), 400
+
     if len(password) < 8:
         flash("Password must contain at least 8 characters.", "error")
-        return render_template("register.html", fields=get_fields()), 400
-    if user_type == "Company" and not org_name:
-        flash("Please enter your Production House name.", "error")
-        return render_template("register.html", fields=get_fields()), 400
+        return render_template("register.html", fields=fields), 400
 
-    try:
-        field_id = int(field_value)
-    except (TypeError, ValueError):
-        flash("Please select a valid career field.", "error")
-        return render_template("register.html", fields=get_fields()), 400
-
-    field_row = fetch_one(
-        "SELECT field_id, field_name FROM Fields WHERE field_id = %s",
-        (field_id,),
-    )
-    if not field_row:
-        flash("Please select a valid career field.", "error")
-        return render_template("register.html", fields=get_fields()), 400
-
-    is_acting_applicant = (
-        user_type == "Student" and field_row["field_name"].strip().lower() == "acting"
-    )
-    try:
-        height_cm = validate_measurement(
-            request.form.get("height_cm") if is_acting_applicant else None,
-            "height in centimetres", 300,
-        )
-        body_weight_kg = validate_measurement(
-            request.form.get("body_weight_kg") if is_acting_applicant else None,
-            "weight in kilograms", 500,
-        )
-    except ValueError as error:
-        flash(str(error), "error")
-        return render_template("register.html", fields=get_fields()), 400
+    # A valid field is required because Profile has a foreign key to Fields.
+    field_id = find_field_id(field_value)
+    if not field_id:
+        flash("Please choose a valid career field.", "error")
+        return render_template("register.html", fields=fields), 400
 
     connection = get_db_connection()
     cursor = connection.cursor()
     try:
+        # Store a password hash, never the original password.
         cursor.execute(
             """INSERT INTO `User` (username, email, password_hash, user_type)
                VALUES (%s, %s, %s, %s)""",
@@ -349,556 +247,565 @@ def register():
         )
         user_id = cursor.lastrowid
 
+        # Create the profile linked to the new account.
         cursor.execute(
             """INSERT INTO Profile
-               (user_id, field_id, bio, experience, portfolio_link,
-                height_cm, body_weight_kg)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-            (user_id, field_id, bio, experience, portfolio, height_cm, body_weight_kg),
+               (User_ID, field_ID, Bio, Experience, Portfolio_link)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (user_id, field_id, bio, experience, portfolio),
         )
 
-        if user_type == "Company":
-            cursor.execute(
-                """INSERT INTO Organization
-                   (user_id, org_name, location, website, description)
-                   VALUES (%s, %s, %s, %s, %s)""",
-                (user_id, org_name, location, website, description),
-            )
-
+        # Save both records together and sign the new user in.
         connection.commit()
-        flash("Registration successful. Please log in.", "success")
-        return redirect(url_for("login"))
+        session.clear()
+        session["user_id"] = user_id
+        session["username"] = username
+        session["user_type"] = user_type
+        flash("Registration successful!", "success")
+        return redirect(url_for("dashboard"))
 
     except mysql.connector.IntegrityError:
+        # Undo partial changes if the email is already registered or a constraint fails.
         connection.rollback()
-        flash("This email is already registered.", "error")
+        flash("This email may already be registered. Please log in instead.", "error")
         return render_template("register.html", fields=get_fields()), 409
-    except mysql.connector.Error:
+    except Exception:
+        # Undo partial changes and write the full error to the VS Code terminal.
         connection.rollback()
-        app.logger.exception("Database error during registration.")
-        flash("Registration failed because of a database error. Check the VS Code terminal.", "error")
+        app.logger.exception("Registration failed")
+        flash("Registration failed. Please check the VS Code terminal.", "error")
         return render_template("register.html", fields=get_fields()), 500
     finally:
         cursor.close()
         connection.close()
 
 
-# -----------------------------------------------------------------------------
-# Login and role-specific landing pages
-# -----------------------------------------------------------------------------
-
+# Check the email and password, then start a session for a valid user.
 @app.route("/login", methods=["GET", "POST"])
+@app.route("/login.html", methods=["GET", "POST"])
 def login():
     if request.method == "GET":
         return render_template("login.html")
 
     email = form_value("email", "email_address").lower()
-    password = request.form.get("password", "")
+    password = form_value("password", "user_password", "pass")
     user = fetch_one(
-        """SELECT user_id, username, email, password_hash, user_type
-           FROM `User` WHERE email = %s""",
+        "SELECT user_ID, username, email, password_hash, user_type FROM `User` WHERE email = %s",
         (email,),
     )
 
-    if not user or not check_password_hash(user["password_hash"], password):
-        flash("Incorrect email or password.", "error")
+    # Verify the entered password against its stored hash.
+    password_is_correct = False
+    if user:
+        try:
+            password_is_correct = check_password_hash(user["password_hash"], password)
+        except (ValueError, TypeError):
+            password_is_correct = False
+
+    if not password_is_correct:
+        flash("Email or password is incorrect.", "error")
         return render_template("login.html"), 401
 
+    # Start a fresh session after successful login.
     session.clear()
-    session["user_id"] = user["user_id"]
+    session["user_id"] = user["user_ID"]
     session["username"] = user["username"]
-    session["user_type"] = normalise_user_type(user["user_type"]) or user["user_type"]
-    flash("Login successful.", "success")
-
-    if session["user_type"] == "Company":
-        return redirect(url_for("applicants"))
+    session["user_type"] = user["user_type"]
+    flash("You are now logged in.", "success")
     return redirect(url_for("dashboard"))
 
 
-# -----------------------------------------------------------------------------
-# Applicant dashboard
-# -----------------------------------------------------------------------------
-
-@app.get("/dashboard")
-@app.get("/dashboard.html")
-def dashboard():
-    guard = require_applicant()
-    if guard:
-        return guard
-
-    user_id = session["user_id"]
-    profile = get_profile(user_id)
-    if not profile:
-        session.clear()
-        flash("Your account could not be found. Please log in again.", "error")
-        return redirect(url_for("login"))
-
-    roadmap_steps = get_roadmap_steps(user_id, profile["field_id"])
-    skills = get_user_skills(user_id)
-    badges = get_user_badges(user_id)
-    roadmap_total = len(roadmap_steps)
-    roadmap_completed = sum(1 for step in roadmap_steps if step["Skill_Status"] == "Completed")
-    progress_percent = round((roadmap_completed / roadmap_total) * 100) if roadmap_total else 0
-    skills_completed = sum(
-        1 for skill in skills
-        if str(skill.get("skill_level", "")).lower() in {"completed", "complete", "done"}
-    )
-
-    return render_template(
-        "dashboard.html",
-        username=profile.get("username", session.get("username", "Applicant")),
-        profile=profile,
-        roadmap_steps=roadmap_steps,
-        roadmap_total=roadmap_total,
-        roadmap_completed=roadmap_completed,
-        progress_percent=progress_percent,
-        skills=skills,
-        skills_added=len(skills),
-        skills_completed=skills_completed,
-        badges=badges,
-        badges_earned=len(badges),
-    )
-
-
-# -----------------------------------------------------------------------------
-# Dedicated applicant roadmap and skill actions
-# -----------------------------------------------------------------------------
-
-@app.get("/roadmap")
-@app.get("/roadmap.html")
-def roadmap():
-    guard = require_applicant()
-    if guard:
-        return guard
-
-    profile = get_profile(session["user_id"])
-    if not profile or profile.get("field_id") is None:
-        flash("Please choose a career field in your profile first.", "error")
-        return redirect(url_for("profile"))
-
-    roadmap_steps = get_roadmap_steps(session["user_id"], profile["field_id"])
-    available_skills = get_available_skills(session["user_id"], profile["field_id"])
-    skills = get_user_skills(session["user_id"])
-    badges = get_user_badges(session["user_id"])
-    total = len(roadmap_steps)
-    completed = sum(1 for step in roadmap_steps if step["Skill_Status"] == "Completed")
-    progress_percent = round((completed / total) * 100) if total else 0
-
-    return render_template(
-        "roadmap.html",
-        profile=profile,
-        username=session.get("username"),
-        roadmap_steps=roadmap_steps,
-        available_skills=available_skills,
-        skills=skills,
-        badges=badges,
-        roadmap_total=total,
-        roadmap_completed=completed,
-        progress_percent=progress_percent,
-    )
-
-
-@app.post("/skills/add")
-def add_skill():
-    guard = require_applicant()
-    if guard:
-        return guard
-
-    profile = get_profile(session["user_id"])
-    if not profile or not profile.get("field_id"):
-        flash("Please select a career field in your profile first.", "error")
-        return redirect(url_for("profile"))
-
-    try:
-        skill_id = int(form_value("skill_id"))
-    except (TypeError, ValueError):
-        flash("Please select a valid skill.", "error")
-        return redirect(url_for("roadmap"))
-
-    skill_level = form_value("skill_level", default="In Progress").title()
-    if skill_level not in {"Beginner", "In Progress", "Completed"}:
-        skill_level = "In Progress"
-
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        cursor.execute(
-            "SELECT skill_id FROM Skills WHERE skill_id = %s AND field_id = %s",
-            (skill_id, profile["field_id"]),
-        )
-        if cursor.fetchone() is None:
-            flash("That skill does not belong to your selected career field.", "error")
-            return redirect(url_for("roadmap"))
-
-        cursor.execute(
-            """INSERT INTO User_Skills (user_id, skill_id, skill_level)
-               VALUES (%s, %s, %s)
-               ON DUPLICATE KEY UPDATE skill_level = VALUES(skill_level)""",
-            (session["user_id"], skill_id, skill_level),
-        )
-        if skill_level == "Completed":
-            award_badges_for_skill(cursor, session["user_id"], skill_id)
-        connection.commit()
-        flash("Skill added to your profile.", "success")
-    except mysql.connector.Error:
-        connection.rollback()
-        app.logger.exception("Could not add applicant skill.")
-        flash("The skill could not be saved. Check the VS Code terminal.", "error")
-    finally:
-        cursor.close()
-        connection.close()
-
-    return redirect(url_for("roadmap"))
-
-
-@app.post("/roadmap/complete/<int:skill_id>")
-def complete_roadmap_skill(skill_id):
-    guard = require_applicant()
-    if guard:
-        return guard
-
-    profile = get_profile(session["user_id"])
-    if not profile or not profile.get("field_id"):
-        flash("Please select a career field in your profile first.", "error")
-        return redirect(url_for("profile"))
-
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        # Only skills included in this applicant's selected roadmap can be completed here.
-        cursor.execute(
-            """SELECT S.skill_id FROM Roadmaps R
-               JOIN Skills S ON S.skill_id = R.skill_id
-               WHERE R.field_id = %s AND S.skill_id = %s""",
-            (profile["field_id"], skill_id),
-        )
-        if cursor.fetchone() is None:
-            flash("This skill is not part of your selected roadmap.", "error")
-            return redirect(url_for("roadmap"))
-
-        cursor.execute(
-            """INSERT INTO User_Skills (user_id, skill_id, skill_level)
-               VALUES (%s, %s, 'Completed')
-               ON DUPLICATE KEY UPDATE skill_level = 'Completed'""",
-            (session["user_id"], skill_id),
-        )
-        award_badges_for_skill(cursor, session["user_id"], skill_id)
-        connection.commit()
-        flash("Skill marked as completed. Any available badge has been added to your profile.", "success")
-    except mysql.connector.Error:
-        connection.rollback()
-        app.logger.exception("Could not mark roadmap skill as completed.")
-        flash("The skill status could not be updated. Check the VS Code terminal.", "error")
-    finally:
-        cursor.close()
-        connection.close()
-
-    return redirect(url_for("roadmap"))
-
-
-# -----------------------------------------------------------------------------
-# Company / Production House applicant discovery and request sending
-# -----------------------------------------------------------------------------
-
-@app.get("/applicants")
-@app.get("/applicants.html")
-def applicants():
-    guard = require_company()
-    if guard:
-        return guard
-
-    applicant_rows = fetch_all(
-        """SELECT U.user_id, U.username, F.field_name,
-                  P.bio, P.experience, P.portfolio_link,
-                  P.height_cm, P.body_weight_kg
-           FROM `User` U
-           JOIN Profile P ON P.user_id = U.user_id
-           LEFT JOIN Fields F ON F.field_id = P.field_id
-           WHERE U.user_type <> 'Company'
-           ORDER BY U.username"""
-    )
-    return render_template("applicants.html", applicants=applicant_rows)
-
-
-@app.get("/applicant/<int:applicant_id>")
-def applicant_detail(applicant_id):
-    guard = require_company()
-    if guard:
-        return guard
-
-    profile = get_profile(applicant_id)
-    if not profile or profile.get("user_type") == "Company":
-        flash("Applicant profile not found.", "error")
-        return redirect(url_for("applicants"))
-
-    # Do not expose private email addresses to Production Houses.
-    profile.pop("email", None)
-    skills = get_user_skills(applicant_id)
-    badges = get_user_badges(applicant_id)
-    org_id = get_company_org_id(session["user_id"])
-    already_requested = False
-    if org_id:
-        existing = fetch_one(
-            "SELECT shortlist_id FROM Shortlist WHERE org_id = %s AND user_id = %s",
-            (org_id, applicant_id),
-        )
-        already_requested = existing is not None
-
-    return render_template(
-        "applicant_detail.html",
-        profile=profile,
-        skills=skills,
-        badges=badges,
-        already_requested=already_requested,
-    )
-
-
-@app.post("/applicant/<int:applicant_id>/request")
-def send_applicant_request(applicant_id):
-    guard = require_company()
-    if guard:
-        return guard
-
-    org_id = get_company_org_id(session["user_id"])
-    if not org_id:
-        flash("Your Production House profile is incomplete. Please update it first.", "error")
-        return redirect(url_for("profile"))
-
-    applicant = fetch_one(
-        "SELECT user_id FROM `User` WHERE user_id = %s AND user_type <> 'Company'",
-        (applicant_id,),
-    )
-    if not applicant:
-        flash("Applicant not found.", "error")
-        return redirect(url_for("applicants"))
-
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        # The existing Shortlist table stores a Production House's request/interest in an applicant.
-        cursor.execute(
-            "INSERT IGNORE INTO Shortlist (org_id, user_id) VALUES (%s, %s)",
-            (org_id, applicant_id),
-        )
-        connection.commit()
-        if cursor.rowcount:
-            flash("Your request has been sent to this applicant.", "success")
-        else:
-            flash("You have already sent a request to this applicant.", "info")
-    except mysql.connector.Error:
-        connection.rollback()
-        app.logger.exception("Could not send applicant request.")
-        flash("The request could not be saved. Check the VS Code terminal.", "error")
-    finally:
-        cursor.close()
-        connection.close()
-
-    return redirect(url_for("applicant_detail", applicant_id=applicant_id))
-
-
-# -----------------------------------------------------------------------------
-# Opportunities (Applicants only; Production Houses are directed to Applicants)
-# -----------------------------------------------------------------------------
-
-@app.get("/opportunities")
-@app.get("/opportunities.html")
-def opportunities():
-    guard = require_applicant()
-    if guard:
-        return guard
-
-    # Read the three filters submitted by opportunities.html.
-    search_text = request.args.get("q", "").strip()
-    selected_field = request.args.get("field_id", "").strip()
-    selected_location = request.args.get("location", "").strip()
-
-    # Start with all opportunities, then add only the filters the user supplied.
-    sql = """SELECT O.opportunity_id, O.title, O.organization, O.type,
-                    O.location, O.description, F.field_name
-             FROM Opportunity O
-             LEFT JOIN Fields F ON F.field_id = O.field_id
-             WHERE 1 = 1"""
-    values = []
-
-    if search_text:
-        sql += " AND (O.title LIKE %s OR O.organization LIKE %s OR O.description LIKE %s)"
-        search_value = f"%{search_text}%"
-        values.extend([search_value, search_value, search_value])
-
-    if selected_field:
-        try:
-            field_id = int(selected_field)
-        except ValueError:
-            field_id = None
-        if field_id is not None:
-            sql += " AND O.field_id = %s"
-            values.append(field_id)
-
-    if selected_location:
-        sql += " AND O.location LIKE %s"
-        values.append(f"%{selected_location}%")
-
-    sql += " ORDER BY O.opportunity_id DESC"
-    opportunity_rows = fetch_all(sql, tuple(values))
-
-    # opportunities.html uses both `filters` and `fields` to retain filter choices.
-    return render_template(
-        "opportunities.html",
-        opportunities=opportunity_rows,
-        fields=get_fields(),
-        filters={
-            "q": search_text,
-            "field_id": selected_field,
-            "location": selected_location,
-        },
-    )
-
-
-# -----------------------------------------------------------------------------
-# Profile view and Edit Profile
-# -----------------------------------------------------------------------------
-
-@app.route("/profile", methods=["GET", "POST"])
-def profile():
-    guard = require_login()
-    if guard:
-        return guard
-
-    user_id = session["user_id"]
-    if request.method == "GET":
-        profile_data = get_profile(user_id)
-        if not profile_data:
-            session.clear()
-            flash("Your account could not be found. Please log in again.", "error")
-            return redirect(url_for("login"))
-
-        skills = get_user_skills(user_id) if profile_data["user_type"] != "Company" else []
-        badges = get_user_badges(user_id) if profile_data["user_type"] != "Company" else []
-        return render_template(
-            "profile.html",
-            profile=profile_data,
-            fields=get_fields(),
-            skills=skills,
-            badges=badges,
-        )
-
-    username = form_value("username", "full_name")
-    if not username:
-        flash("Name cannot be empty.", "error")
-        return redirect(url_for("profile"))
-
-    current_profile = get_profile(user_id)
-    if not current_profile:
-        flash("Profile not found. Please log in again.", "error")
-        return redirect(url_for("login"))
-
-    field_value = form_value("field_id", "field_ID", default=str(current_profile.get("field_id") or ""))
-    try:
-        field_id = int(field_value)
-    except (TypeError, ValueError):
-        flash("Please select a valid career field.", "error")
-        return redirect(url_for("profile"))
-
-    field_row = fetch_one(
-        "SELECT field_id, field_name FROM Fields WHERE field_id = %s",
-        (field_id,),
-    )
-    if not field_row:
-        flash("Please select a valid career field.", "error")
-        return redirect(url_for("profile"))
-
-    bio = form_value("bio")
-    experience = form_value("experience", default=current_profile.get("experience") or "Less than 3 years")
-    portfolio = form_value("portfolio_link", "portfolio", default=current_profile.get("portfolio_link") or "")
-
-    is_acting_applicant = (
-        current_profile["user_type"] != "Company"
-        and field_row["field_name"].strip().lower() == "acting"
-    )
-    try:
-        height_cm = validate_measurement(
-            request.form.get("height_cm") if is_acting_applicant else None,
-            "height in centimetres", 300,
-        )
-        body_weight_kg = validate_measurement(
-            request.form.get("body_weight_kg") if is_acting_applicant else None,
-            "weight in kilograms", 500,
-        )
-    except ValueError as error:
-        flash(str(error), "error")
-        return redirect(url_for("profile"))
-
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        cursor.execute(
-            "UPDATE `User` SET username = %s WHERE user_id = %s",
-            (username, user_id),
-        )
-        cursor.execute(
-            """UPDATE Profile
-               SET field_id = %s, bio = %s, experience = %s,
-                   portfolio_link = %s, height_cm = %s, body_weight_kg = %s
-               WHERE user_id = %s""",
-            (field_id, bio, experience, portfolio, height_cm, body_weight_kg, user_id),
-        )
-
-        if current_profile["user_type"] == "Company":
-            org_name = form_value("org_name", "organization_name")
-            location = form_value("location")
-            website = form_value("website")
-            description = form_value("description")
-            if not org_name:
-                flash("Production House name cannot be empty.", "error")
-                return redirect(url_for("profile"))
-
-            cursor.execute(
-                """UPDATE Organization
-                   SET org_name = %s, location = %s, website = %s, description = %s
-                   WHERE user_id = %s""",
-                (org_name, location, website, description, user_id),
-            )
-
-        connection.commit()
-        session["username"] = username
-        flash("Your profile has been updated.", "success")
-        return redirect(url_for("profile"))
-
-    except mysql.connector.Error:
-        connection.rollback()
-        app.logger.exception("Database error while updating profile.")
-        flash("Could not update your profile. Check the VS Code terminal.", "error")
-        return redirect(url_for("profile"))
-    finally:
-        cursor.close()
-        connection.close()
-
-
-# -----------------------------------------------------------------------------
-# Logout and friendly database errors
-# -----------------------------------------------------------------------------
-
+# Log out the current user and return to the homepage.
 @app.get("/logout")
 def logout():
     session.clear()
-    flash("You have been logged out.", "success")
-    return redirect(url_for("login"))
+    flash("You have logged out.", "success")
+    return redirect(url_for("home"))
 
 
-@app.errorhandler(mysql.connector.Error)
-def handle_database_error(error):
-    app.logger.exception("SkillBridge database error: %s", error)
+# Show the logged-in user's dashboard and saved progress.
+@app.get("/dashboard")
+@app.get("/dashboard.html")
+def dashboard():
+    user_id = session.get("user_id")
+    if not user_id:
+        flash("Please log in to view your dashboard.", "error")
+        return redirect(url_for("login"))
+
+    profile = get_profile(user_id)
+    skill_count_row = fetch_one(
+        "SELECT COUNT(*) AS total FROM User_Skills WHERE User_ID = %s", (user_id,)
+    )
+    badge_count_row = fetch_one(
+        "SELECT COUNT(*) AS total FROM User_Badge WHERE User_ID = %s", (user_id,)
+    )
+    fields = get_fields()
+    roadmap_steps = get_roadmap_steps(profile["field_ID"], user_id) if profile else []
+
+    # Pass simple values to the dashboard template.
+    return render_template(
+        "dashboard.html",
+        username=session.get("username", "User"),
+        profile=profile,
+        skills_completed=skill_count_row["total"] if skill_count_row else 0,
+        badges_earned=badge_count_row["total"] if badge_count_row else 0,
+        roadmap_steps=roadmap_steps,
+        fields=fields,
+    )
+
+
+# Show career roadmap steps for the selected or saved career field.
+@app.get("/career")
+@app.get("/career.html")
+@app.get("/roadmap")
+def career():
+    fields = get_fields()
+    profile = get_profile(session["user_id"]) if session.get("user_id") else None
+    chosen_field = request.args.get("field_id", type=int)
+
+    if not chosen_field and profile:
+        chosen_field = profile["field_ID"]
+    if not chosen_field and fields:
+        chosen_field = fields[0]["field_ID"]
+
+    roadmap_steps = (
+        get_roadmap_steps(chosen_field, session.get("user_id"))
+        if chosen_field else []
+    )
+    selected_field = (
+        fetch_one("SELECT field_ID, field_name FROM Fields WHERE field_ID = %s", (chosen_field,))
+        if chosen_field else None
+    )
+    skill_gap = [step for step in roadmap_steps if step["Skill_Status"] == "Missing"]
+
+    return render_template(
+        "career.html",
+        fields=fields,
+        selected_field=selected_field,
+        roadmap_steps=roadmap_steps,
+        skill_gap=skill_gap,
+    )
+
+
+# Show and filter opportunities by career field, search text, or location.
+@app.get("/opportunities")
+@app.get("/opportunities.html")
+def opportunities():
+    fields = get_fields()
+    field_id = request.args.get("field_id", type=int)
+    search_text = request.args.get("q", "").strip()
+    location = request.args.get("location", "").strip()
+
+    sql = (
+        "SELECT o.*, f.field_name FROM Opportunity o "
+        "JOIN Fields f ON f.field_ID = o.field_ID WHERE 1=1"
+    )
+    values = []
+
+    if field_id:
+        sql += " AND o.field_ID = %s"
+        values.append(field_id)
+    if search_text:
+        sql += " AND (o.title LIKE %s OR o.organization LIKE %s OR o.description LIKE %s)"
+        search_value = f"%{search_text}%"
+        values.extend([search_value, search_value, search_value])
+    if location:
+        sql += " AND o.location LIKE %s"
+        values.append(f"%{location}%")
+
+    sql += " ORDER BY o.opportunity_ID DESC"
+    listings = fetch_all(sql, tuple(values))
+    return render_template(
+        "opportunities.html",
+        fields=fields,
+        opportunities=listings,
+        search_text=search_text,
+        selected_field_id=field_id,
+        selected_location=location,
+    )
+
+
+# Display and update the logged-in user's profile and skills.
+@app.route("/profile", methods=["GET", "POST"])
+@app.route("/profile.html", methods=["GET", "POST"])
+def profile():
+    user_id = session.get("user_id")
+    if not user_id:
+        flash("Please log in to view your profile.", "error")
+        return redirect(url_for("login"))
+
+    if request.method == "POST":
+        username = form_value("username", "full_name", "name", default=session.get("username", "User"))
+        field_value = form_value("field_ID", "field_id", "field", default="")
+        bio = form_value("bio", "about", default="")
+        experience = form_value("experience", "experience_level", default="Beginner")
+        portfolio = form_value("portfolio_link", "portfolio", "portfolio_url", default="")
+        old_profile = get_profile(user_id)
+        field_id = find_field_id(field_value) if field_value else (old_profile["field_ID"] if old_profile else None)
+
+        if not field_id:
+            flash("Please choose a valid career field.", "error")
+            return redirect(url_for("profile"))
+
+        connection = get_db_connection()
+        cursor = connection.cursor()
+        try:
+            # Update the account name and profile details.
+            cursor.execute(
+                "UPDATE `User` SET username = %s WHERE user_ID = %s",
+                (username, user_id),
+            )
+            cursor.execute(
+                """UPDATE Profile
+                   SET field_ID = %s, Bio = %s, Experience = %s, Portfolio_link = %s
+                   WHERE User_ID = %s""",
+                (field_id, bio, experience, portfolio, user_id),
+            )
+
+            # Update skills only if the form actually submitted a skills list.
+            if "skill_ids" in request.form or "skills" in request.form:
+                values = request.form.getlist("skill_ids") or request.form.getlist("skills")
+                chosen_ids = sorted({int(value) for value in values if value.isdigit()})
+                valid_ids = []
+                for skill_id in chosen_ids:
+                    cursor.execute(
+                        "SELECT Skill_ID FROM Skills WHERE Skill_ID = %s AND Field_ID = %s",
+                        (skill_id, field_id),
+                    )
+                    if cursor.fetchone():
+                        valid_ids.append(skill_id)
+
+                cursor.execute("DELETE FROM User_Skills WHERE User_ID = %s", (user_id,))
+                for skill_id in valid_ids:
+                    cursor.execute(
+                        "INSERT INTO User_Skills (User_ID, Skill_ID, Skill_Level) VALUES (%s, %s, %s)",
+                        (user_id, skill_id, form_value("skill_level", default="Beginner")),
+                    )
+                    cursor.execute("SELECT badges_ID FROM Badges WHERE skill_ID = %s", (skill_id,))
+                    for badge_row in cursor.fetchall():
+                        cursor.execute(
+                            "SELECT user_badges_ID FROM User_Badge WHERE User_ID = %s AND badge_ID = %s",
+                            (user_id, badge_row[0]),
+                        )
+                        # Award the badge only if the user does not already have it.
+                        if not cursor.fetchone():
+                            cursor.execute(
+                                "INSERT INTO User_Badge (User_ID, badge_ID) VALUES (%s, %s)",
+                                (user_id, badge_row[0]),
+                            )
+
+            connection.commit()
+            session["username"] = username
+            flash("Your profile has been updated.", "success")
+        except Exception:
+            connection.rollback()
+            app.logger.exception("Profile update failed")
+            flash("Profile update failed. Please check the terminal.", "error")
+        finally:
+            cursor.close()
+            connection.close()
+        return redirect(url_for("profile"))
+
+    current_profile = get_profile(user_id)
+    fields = get_fields()
+    skills = fetch_all(
+        """SELECT s.Skill_ID, s.Skill_Name, s.Field_ID, us.Skill_Level,
+                  CASE WHEN us.Skill_ID IS NULL THEN 0 ELSE 1 END AS is_selected
+           FROM Skills s
+           LEFT JOIN User_Skills us ON us.Skill_ID = s.Skill_ID AND us.User_ID = %s
+           ORDER BY s.Field_ID, s.Skill_Name""",
+        (user_id,),
+    )
+    badges = fetch_all(
+        """SELECT b.badges_ID, b.badge_name, b.description, ub.earned_at
+           FROM User_Badge ub
+           JOIN Badges b ON b.badges_ID = ub.badge_ID
+           WHERE ub.User_ID = %s
+           ORDER BY ub.earned_at DESC""",
+        (user_id,),
+    )
+    return render_template(
+        "profile.html",
+        profile=current_profile,
+        fields=fields,
+        skills=skills,
+        badges=badges,
+        username=session.get("username"),
+    )
+
+
+# Return all career fields for pages that use JavaScript to build dropdowns.
+@app.get("/api/fields")
+def api_fields():
+    return jsonify(get_fields())
+
+
+# Return skills for one selected field, or all skills if no field is provided.
+@app.get("/api/skills")
+def api_skills():
+    field_id = request.args.get("field_id", type=int)
+    if field_id:
+        rows = fetch_all(
+            "SELECT Skill_ID, Field_ID, Skill_Name FROM Skills WHERE Field_ID = %s ORDER BY Skill_Name",
+            (field_id,),
+        )
+    else:
+        rows = fetch_all(
+            "SELECT Skill_ID, Field_ID, Skill_Name FROM Skills ORDER BY Field_ID, Skill_Name"
+        )
+    return jsonify(rows)
+
+
+# Save the logged-in user's skills and award the matching badges once.
+@app.post("/api/user-skills")
+def api_update_user_skills():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    data = request.get_json(silent=True) or {}
+    selected_values = data.get("skill_ids", [])
+    if not isinstance(selected_values, list):
+        selected_values = [selected_values]
+    if not selected_values:
+        selected_values = request.form.getlist("skill_ids")
+
+    try:
+        selected_ids = sorted({int(value) for value in selected_values})
+    except (TypeError, ValueError):
+        return jsonify({"error": "Skill IDs must be numbers."}), 400
+
+    skill_level = data.get("skill_level") or request.form.get("skill_level", "Beginner")
+    profile_data = get_profile(user_id)
+    if not profile_data:
+        return jsonify({"error": "No profile was found for this user."}), 404
+
+    connection = get_db_connection()
+    cursor = connection.cursor()
+    try:
+        valid_ids = []
+        for skill_id in selected_ids:
+            cursor.execute(
+                "SELECT Skill_ID FROM Skills WHERE Skill_ID = %s AND Field_ID = %s",
+                (skill_id, profile_data["field_ID"]),
+            )
+            if cursor.fetchone():
+                valid_ids.append(skill_id)
+
+        cursor.execute("DELETE FROM User_Skills WHERE User_ID = %s", (user_id,))
+        for skill_id in valid_ids:
+            cursor.execute(
+                "INSERT INTO User_Skills (User_ID, Skill_ID, Skill_Level) VALUES (%s, %s, %s)",
+                (user_id, skill_id, skill_level),
+            )
+            cursor.execute("SELECT badges_ID FROM Badges WHERE skill_ID = %s", (skill_id,))
+            for badge_row in cursor.fetchall():
+                cursor.execute(
+                    "SELECT user_badges_ID FROM User_Badge WHERE User_ID = %s AND badge_ID = %s",
+                    (user_id, badge_row[0]),
+                )
+                if not cursor.fetchone():
+                    cursor.execute(
+                        "INSERT INTO User_Badge (User_ID, badge_ID) VALUES (%s, %s)",
+                        (user_id, badge_row[0]),
+                    )
+
+        connection.commit()
+        return jsonify({"message": "Skills saved.", "saved_skill_ids": valid_ids}), 200
+    except Exception:
+        connection.rollback()
+        app.logger.exception("Saving user skills failed")
+        return jsonify({"error": "Could not save skills. Check the server terminal."}), 500
+    finally:
+        cursor.close()
+        connection.close()
+
+
+# Return the logged-in user's earned badges.
+@app.get("/api/badges")
+def api_badges():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+    return jsonify(
+        fetch_all(
+            """SELECT b.badges_ID, b.badge_name, b.description, ub.earned_at
+               FROM User_Badge ub
+               JOIN Badges b ON b.badges_ID = ub.badge_ID
+               WHERE ub.User_ID = %s ORDER BY ub.earned_at DESC""",
+            (user_id,),
+        )
+    )
+
+
+# Return a career roadmap with the current user's completed and missing skills.
+@app.get("/api/roadmap")
+def api_roadmap():
+    field_id = request.args.get("field_id", type=int)
+    if not field_id and session.get("user_id"):
+        profile_data = get_profile(session["user_id"])
+        field_id = profile_data["field_ID"] if profile_data else None
+    if not field_id:
+        return jsonify({"error": "Provide field_id or log in with a profile."}), 400
+    return jsonify(get_roadmap_steps(field_id, session.get("user_id")))
+
+
+# Summarise the current user's skill gaps for their chosen field.
+@app.get("/api/skill-gap")
+def api_skill_gap():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+    profile_data = get_profile(user_id)
+    if not profile_data:
+        return jsonify({"error": "No profile was found."}), 404
+
+    steps = get_roadmap_steps(profile_data["field_ID"], user_id)
+    missing = [step for step in steps if step["Skill_Status"] == "Missing"]
+    completed = [step for step in steps if step["Skill_Status"] == "Completed"]
+    return jsonify({
+        "completed_count": len(completed),
+        "missing_count": len(missing),
+        "missing_skills": missing,
+        "completed_skills": completed,
+    })
+
+
+# Return opportunities and allow optional field, search-word, and location filters.
+@app.get("/api/opportunities")
+def api_opportunities():
+    field_id = request.args.get("field_id", type=int)
+    search_text = request.args.get("q", "").strip()
+    location = request.args.get("location", "").strip()
+    sql = (
+        "SELECT o.*, f.field_name FROM Opportunity o "
+        "JOIN Fields f ON f.field_ID = o.field_ID WHERE 1=1"
+    )
+    values = []
+    if field_id:
+        sql += " AND o.field_ID = %s"
+        values.append(field_id)
+    if search_text:
+        sql += " AND (o.title LIKE %s OR o.organization LIKE %s OR o.description LIKE %s)"
+        search_value = f"%{search_text}%"
+        values.extend([search_value, search_value, search_value])
+    if location:
+        sql += " AND o.location LIKE %s"
+        values.append(f"%{location}%")
+    sql += " ORDER BY o.opportunity_ID DESC"
+    return jsonify(fetch_all(sql, tuple(values)))
+
+
+# Return summary information for the logged-in user's dashboard.
+@app.get("/api/dashboard")
+def api_dashboard():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    profile_data = get_profile(user_id)
+    skill_row = fetch_one(
+        "SELECT COUNT(*) AS total FROM User_Skills WHERE User_ID = %s", (user_id,)
+    )
+    badge_row = fetch_one(
+        "SELECT COUNT(*) AS total FROM User_Badge WHERE User_ID = %s", (user_id,)
+    )
+    roadmap = get_roadmap_steps(profile_data["field_ID"], user_id) if profile_data else []
+    completed_count = sum(1 for step in roadmap if step["Skill_Status"] == "Completed")
+    return jsonify({
+        "username": session.get("username"),
+        "user_type": session.get("user_type"),
+        "profile": profile_data,
+        "skills_completed": skill_row["total"] if skill_row else 0,
+        "badges_earned": badge_row["total"] if badge_row else 0,
+        "roadmap_steps": len(roadmap),
+        "roadmap_completed": completed_count,
+    })
+
+
+# Allow logged-in company accounts to create an opportunity listing.
+@app.post("/post-opportunity")
+def post_opportunity():
+    if not session.get("user_id") or session.get("user_type") != "Company":
+        return jsonify({"error": "Please log in with a Company/Production House account."}), 403
+
+    field_id = find_field_id(form_value("field_ID", "field_id", "field"))
+    title = form_value("title", "role", "opportunity_title")
+    kind = form_value("type", "opportunity_type", default="Project")
+    location = form_value("location", default="Remote")
+    description = form_value("description", "details")
+
+    if not field_id or not title:
+        return jsonify({"error": "Please provide a valid field and opportunity title."}), 400
+
+    # Save the company name as the organisation label in the existing database design.
+    run_change(
+        """INSERT INTO Opportunity
+           (field_ID, title, organization, type, location, description)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (field_id, title, session.get("username", "Company"), kind, location, description),
+    )
+    return jsonify({"message": "Opportunity posted successfully."}), 201
+
+
+# Let a logged-in company view talent profiles without seeing private account details.
+@app.get("/api/talent")
+def api_talent():
+    if not session.get("user_id") or session.get("user_type") != "Company":
+        return jsonify({"error": "Please log in with a Company/Production House account."}), 403
+
+    rows = fetch_all(
+        """SELECT u.user_ID, u.username, p.Bio, p.Experience, p.Portfolio_link,
+                  f.field_name,
+                  GROUP_CONCAT(DISTINCT s.Skill_Name ORDER BY s.Skill_Name SEPARATOR ', ') AS skills,
+                  GROUP_CONCAT(DISTINCT b.badge_name ORDER BY b.badge_name SEPARATOR ', ') AS badges
+           FROM `User` u
+           JOIN Profile p ON p.User_ID = u.user_ID
+           JOIN Fields f ON f.field_ID = p.field_ID
+           LEFT JOIN User_Skills us ON us.User_ID = u.user_ID
+           LEFT JOIN Skills s ON s.Skill_ID = us.Skill_ID
+           LEFT JOIN User_Badge ub ON ub.User_ID = u.user_ID
+           LEFT JOIN Badges b ON b.badges_ID = ub.badge_ID
+           WHERE u.user_type <> 'Company'
+           GROUP BY u.user_ID, u.username, p.Bio, p.Experience, p.Portfolio_link, f.field_name
+           ORDER BY u.username"""
+    )
+    return jsonify(rows)
+
+
+# Show a readable message when the password was not set in the terminal.
+@app.errorhandler(DatabasePasswordMissing)
+def handle_missing_database_password(error):
     return (
-        "<h2>SkillBridge could not complete this database operation.</h2>"
-        "<p>Check the VS Code terminal for the exact MySQL error, then confirm that the schema migration has been run.</p>",
+        "<h2>SkillBridge needs the MySQL password</h2>"
+        "<p>In the VS Code PowerShell terminal, run:</p>"
+        '<pre>$env:SKILLBRIDGE_DB_PASSWORD="your-MySQL-root-password"</pre>'
+        "<p>Use your own local MySQL password, then restart Backend.py.</p>",
         500,
     )
 
 
-# -----------------------------------------------------------------------------
-# Run the application
-# -----------------------------------------------------------------------------
+# Show a simple database error page while keeping details in the terminal log.
+@app.errorhandler(mysql.connector.Error)
+def handle_database_error(error):
+    app.logger.exception("Database error")
+    return (
+        "<h2>SkillBridge database connection problem</h2>"
+        "<p>Check that MySQL Server is running, the SkillBridge database exists, "
+        "and SKILLBRIDGE_DB_PASSWORD is set in the VS Code terminal.</p>"
+        "<p>More details are available in the VS Code terminal.</p>",
+        500,
+    )
 
+
+# Return a simple page when a URL has no matching route.
+@app.errorhandler(404)
+def page_not_found(error):
+    return "<h2>Page not found</h2><p>Check the URL or the HTML filename.</p>", 404
+
+
+# Start Flask only after every route and helper has been defined.
 if __name__ == "__main__":
     print("SkillBridge is starting at http://127.0.0.1:5000")
+    print("Make sure SKILLBRIDGE_DB_PASSWORD is set in this terminal.")
     app.run(debug=True)
