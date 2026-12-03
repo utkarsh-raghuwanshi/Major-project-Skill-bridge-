@@ -1,0 +1,205 @@
+
+
+:root {
+    --ink: #17213b;
+    --muted: #68748b;
+    --primary: #4f46e5;
+    --primary-dark: #3730a3;
+    --accent: #f6b73c;
+    --line: #e5eaf3;
+    --surface: #ffffff;
+    --soft: #f5f7fc;
+    --shadow: 0 14px 38px rgba(24, 35, 70, 0.09);
+    --radius: 18px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    margin: 0;
+    font-family: Inter, "Segoe UI", Arial, Helvetica, sans-serif;
+    color: var(--ink);
+    background: #ffffff;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+}
+
+a {
+    text-decoration: none;
+    color: inherit;
+}
+
+img {
+    max-width: 100%;
+}
+
+.container {
+    width: min(1160px, 92%);
+    margin: auto;
+}
+
+/* ================================
+   Navigation
+================================ */
+
+.navbar {
+    background: linear-gradient(110deg, #10172f, #263b78);
+    color: #fff;
+    box-shadow: 0 5px 20px rgba(11, 20, 48, 0.12);
+    position: relative;
+    z-index: 5;
+}
+
+.nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 74px;
+    gap: 22px;
+}
+
+.brand {
+    font-size: 1.5rem;
+    font-weight: 850;
+    letter-spacing: -0.7px;
+    color: #fff;
+}
+
+.brand span {
+    color: var(--accent);
+}
+
+.navbar nav {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    flex-wrap: wrap;
+}
+
+.navbar nav a {
+    color: #e5eafe;
+    font-size: 0.94rem;
+    font-weight: 600;
+    transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+.navbar nav a:hover {
+    color: #fff;
+    opacity: 0.8;
+}
+
+.footer .container {
+    text-align: center;
+}
+
+/* ================================
+   Tablet Responsive
+================================ */
+
+@media (max-width: 900px) {
+    .hero-grid,
+    .two-col {
+        grid-template-columns: 1fr;
+    }
+
+    .hero {
+        padding: 68px 0;
+        background-position: center;
+    }
+
+    .card-grid.four,
+    .card-grid.six {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .roadmap-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .filters {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+/* ================================
+   Mobile Responsive
+================================ */
+
+@media (max-width: 620px) {
+    .nav-inner {
+        align-items: flex-start;
+        padding: 16px 0;
+        flex-direction: column;
+    }
+
+    .navbar nav {
+        width: 100%;
+        gap: 12px 16px;
+    }
+
+    .hero {
+        padding: 54px 0;
+        background-image: linear-gradient(rgba(246, 248, 255, 0.94), rgba(246, 248, 255, 0.96)), url("images/hero-career.jpg");
+    }
+
+    .hero h1 {
+        font-size: 2.35rem;
+        letter-spacing: -1px;
+    }
+
+    .hero p {
+        font-size: 1rem;
+    }
+
+    .section {
+        padding: 55px 0;
+    }
+
+    .card-grid.four,
+    .card-grid.six,
+    .form-grid,
+    .stats,
+    .roadmap-grid,
+    .filters {
+        grid-template-columns: 1fr;
+    }
+
+    .profile-header,
+    .opportunity {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .form-card {
+        padding: 21px;
+    }
+
+    .field-card::before {
+        height: 135px;
+        margin: -21px -21px 17px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+    }
+}
